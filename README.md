@@ -50,6 +50,7 @@ Unter *Linien > Untergrund* lassen sich Linien und Papercut kombinieren.
 - **Steilheit** und **Sonnenhöhe:** steuern, wie viel im Schatten liegt
 - **Rillentiefe / Rillenabstand:** Feinzeichnung der Hänge
 - **Kammrichtung / Streckung:** Ausrichtung der Rücken
+- **Mäander:** wie stark Täler und Wash pendeln, 0 = aus, höher = unruhiger
 - **Vereinfachung mm** (Papercut): höher = ruhigere, abstraktere Formen
 - **Raster:** 1536 ist Standard. Zum Ausprobieren 768, für den A2-Druck des Reliefs 2048
 

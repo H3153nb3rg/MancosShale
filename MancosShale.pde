@@ -84,7 +84,7 @@ class Param {
 
 ArrayList<Param> params = new ArrayList<Param>();
 Param pMode, pPal, pFrame, pFormat, pOrient, pDpi, pGrid;
-Param pSeed, pRidge, pScale, pWild, pDir, pDirS, pRelief, pTime, pWashW;
+Param pSeed, pRidge, pScale, pWild, pDir, pDirS, pRelief, pTime, pWashW, pMeander;
 Param pRill, pRillW;
 Param pLight, pElev, pExag, pShStr, pContr, pBright;
 Param pGrain, pStrata, pWarm, pRocks;
@@ -111,6 +111,7 @@ void initParams() {
   pWild   = addP(new Param(La, "Hebung Kontrast", 0.6, 0, 1.5, 0.05, false, LV_SIM));
   pDir    = addP(new Param(La, "Kammrichtung °",  330, 0, 355, 5, false, LV_SIM));
   pDirS   = addP(new Param(La, "Streckung",       1.6, 1, 5, 0.1, false, LV_SIM));
+  pMeander = addP(new Param(La, "Mäander",        1.0, 0, 2.5, 0.05, false, LV_SIM));
   pWashW  = addP(new Param(La, "Wash Breite",     1.0, 0, 6, 0.1, false, LV_SIM));
 
   pRill   = addP(new Param(Ri, "Rillentiefe",     1.0, 0, 4, 0.05, false, LV_SIM));

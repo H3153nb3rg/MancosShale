@@ -18,7 +18,7 @@ final float DT_RILL = 0.02;        // Zeitschritt Stufe 2
 
 int sx, sy;                        // aktuelles Simulationsraster
 float cell, extW, extH;            // Zellgröße, Ausdehnung
-float[] z, up, acc;
+float[] z, up, acc, fade, soft;          // soft: Weichheit des Tons, schwankt örtlich
 boolean[] isBase;
 int[] recv, order;
 byte[] recvDiag, indeg;
@@ -65,11 +65,13 @@ void enterLevel(int lv) {
   int n = sx * sy;
   final float[] oldZ = z;
   final int oldX = ox, oldY = oy;
-  z = new float[n]; up = new float[n]; acc = new float[n];
+  z = new float[n]; up = new float[n]; acc = new float[n]; soft = new float[n]; fade = new float[n];
   isBase = new boolean[n]; recv = new int[n]; order = new int[n];
   recvDiag = new byte[n]; indeg = new byte[n];
 
   final int seed = pSeed.i();
+  final float me = pMeander.v;
+  final float mf = min(90, levelG[lv] / 14.0), ma = me * 0.22 / mf;   // Mäander: Wellenzahl und Auslenkung der Stufe
   final float marg = marginCells / longCells();
   final float ws = pWashW.v * 0.006, freq = pScale.v;
   final float wild = pWild.v, stretch = pDirS.v;
@@ -87,27 +89,43 @@ void enterLevel(int lv) {
       float u = 0.62 + wild * 1.5 * fbm(a * freq, b * freq, 3, seed + 21);
       // Wash: Nulllinie eines sehr weichen Rauschens = lange, mäandernde Linie
       float w = 1;
+      fade[k] = 1;
       if (ws > 0) {
-        float e = 0.02;
+        float e = 0.008;
         float wn = washField(x, y, seed);
         float gx = (washField(x + e, y, seed) - wn) / e, gy = (washField(x, y + e, seed) - wn) / e;
         float d = abs(wn) / max(0.25, sqrt(gx * gx + gy * gy));   // ungefährer Abstand
         float width = ws * (0.25 + 2.2 * smooth01(-0.1, 0.6, gnoise(x * 4, y * 4, seed + 41)));
         if (d < max(width, cell * 0.8)) isBase[k] = true;
+        fade[k] = smooth01(width, width + 0.022, d);              // am Wash bleibt das Gelände liegen
         w = 0.12 + 0.88 * smooth01(0, 0.09 + width, d);           // flacher Hangfuß
       }
       up[k] = max(0.05, u) * w;
       if (i == 0 || j == 0 || i == sx - 1 || j == sy - 1) isBase[k] = true;
       if (oldZ == null) z[k] = 0.002 * hash01(i, j, seed);
-      else z[k] = sampleOld(oldZ, oldX, oldY, i * (oldX - 1.0) / (sx - 1), j * (oldY - 1.0) / (sy - 1));
+      else {
+        // beim Verfeinern leicht verbiegen, damit gerade Talstücke zu pendeln beginnen
+        float am = ma * fade[k] * (oldX - 1) / extW;
+        float ox2 = i * (oldX - 1.0) / (sx - 1) + am * bend(x, y, mf, seed + 81 + lv * 7);
+        float oy2 = j * (oldY - 1.0) / (sy - 1) + am * bend(x, y, mf, seed + 84 + lv * 7);
+        z[k] = sampleOld(oldZ, oldX, oldY, constrain(ox2, 0, oldX - 1), constrain(oy2, 0, oldY - 1));
+      }
+      soft[k] = exp(me * (0.9 * gnoise(x * 23, y * 23, seed + 91) + 0.9 * gnoise(x * 57, y * 57, seed + 92) + 0.7 * gnoise(x * 140, y * 140, seed + 93)));
       if (isBase[k]) z[k] = 0;
     }
   } });
-  fillPits();
+  drainPits();
+}
+
+float bend(float x, float y, float f, int s) {
+  return gnoise(x * f, y * f, s) + 0.6 * gnoise(x * f * 0.43, y * f * 0.43, s + 1) * 2;
 }
 
 float washField(float x, float y, int seed) {
-  return fbm(x * 0.8 + 3.3, y * 0.8 + 6.1, 3, seed + 31);
+  float me = pMeander.v;                 // auch der Wash pendelt, sonst liefe er streckenweise gerade
+  float qx = x + me * (0.022 * gnoise(x * 6.5, y * 6.5, seed + 33) + 0.009 * gnoise(x * 17, y * 17, seed + 34));
+  float qy = y + me * (0.022 * gnoise(x * 6.5, y * 6.5, seed + 35) + 0.009 * gnoise(x * 17, y * 17, seed + 36));
+  return fbm(qx * 0.8 + 3.3, qy * 0.8 + 6.1, 3, seed + 31);
 }
 
 // Kubischer B-Spline: ohne Knicke zwischen den Stufen
@@ -132,7 +150,7 @@ void simStep() {
   if (phase == 0) {
     float D = sq(pRidge.v * 0.01);
     float U = pRelief.v * 1.25 * pRidge.v * 0.01;
-    if (sx * sy < 130000 || stepInLevel % 7 == 0) fillPits();
+    if (sx * sy < 130000 || stepInLevel % 7 == 0) drainPits();
     route(simSteps);
     incise(1.0, DT, U);
     diffuse(D * DT / (cell * cell));
@@ -141,12 +159,13 @@ void simStep() {
       if (level < levelG.length - 1) enterLevel(level + 1);
       else {
         phase = 1; stepInLevel = 0; stepsLevel = rillSteps();
+        meander();
         roughen();
       }
     }
   } else if (phase == 1) {
     if (stepInLevel < stepsLevel) {
-      if (stepInLevel % 8 == 0) fillPits();
+      if (stepInLevel % 8 == 0) drainPits();
       route(simSteps);
       incise(1.0, DT_RILL, 0);
       float Lr = pRillW.v * 0.0004;
@@ -160,6 +179,27 @@ void simStep() {
     }
   }
   if (!simRunning) finishSim();
+}
+
+// Letzte Verbiegung vor den Rillen: das fertige Gelände wird in drei Wellenlängen verschoben.
+// Danach wird nur noch fein eingeschnitten, die Täler strecken sich also nicht wieder gerade.
+void meander() {
+  if (pMeander.v <= 0) return;
+  final float[] old = z;
+  final float[] o = new float[z.length];
+  final int seed = pSeed.i();
+  final float marg = marginCells / longCells(), me = pMeander.v * 1.3;
+  final float f1 = 15, f2 = 34, f3 = 80;
+  parallelRows(sy, new RowJob() { public void row(int j) {
+    for (int i = 0; i < sx; i++) {
+      int k = j * sx + i;
+      float x = i * cell - marg, y = j * cell - marg, a = me * fade[k] / cell;
+      float dx = 0.0060 * gnoise(x * f1, y * f1, seed + 111) + 0.0036 * gnoise(x * f2, y * f2, seed + 112) + 0.0013 * gnoise(x * f3, y * f3, seed + 113);
+      float dy = 0.0060 * gnoise(x * f1, y * f1, seed + 114) + 0.0036 * gnoise(x * f2, y * f2, seed + 115) + 0.0013 * gnoise(x * f3, y * f3, seed + 116);
+      o[k] = isBase[k] ? 0 : sampleOld(old, sx, sy, constrain(i + a * dx, 0, sx - 1), constrain(j + a * dy, 0, sy - 1));
+    }
+  } });
+  z = o;
 }
 
 // Unebenheiten der Kruste: Keime, an denen die Rillen ansetzen (rasterunabhängig)
@@ -231,7 +271,7 @@ void incise(float K, float dt, float U) {
     if (isBase[k]) continue;
     float v = z[k] + U * dt * up[k];
     if (r != k && v > z[r]) {
-      float f = K * dt * sqrt(acc[k]) / (recvDiag[k] == 1 ? cell * 1.41421 : cell);
+      float f = K * soft[k] * dt * sqrt(acc[k]) / (recvDiag[k] == 1 ? cell * 1.41421 : cell);
       v = (v + f * z[r]) / (1 + f);
     }
     z[k] = v;
@@ -270,13 +310,16 @@ void diffuse(final float r) {
   for (int k = 0; k < z.length; k++) if (isBase[k]) z[k] = 0;
 }
 
-// Mulden bis zum Überlauf auffüllen (Priority-Flood, Barnes 2014)
-void fillPits() {
+// Mulden entwässern (Priority-Flood mit Durchbruch, nach Lindsay 2016).
+// Auffüllen ergäbe ebene Flächen ohne Gefälle, auf denen die Täler gerade am Raster entlang
+// laufen. Stattdessen wird der Auslauf entlang des tiefsten Wegs eingeschnitten.
+void drainPits() {
   int n = sx * sy;
-  boolean[] seen = new boolean[n];
+  int[] from = new int[n];
+  Arrays.fill(from, -1);
   long[] hp = new long[n + 1];
   int hn = 0;
-  for (int k = 0; k < n; k++) if (isBase[k]) { seen[k] = true; hn = heapPush(hp, hn, heapKey(z[k], k)); }
+  for (int k = 0; k < n; k++) if (isBase[k]) { from[k] = k; hn = heapPush(hp, hn, heapKey(z[k], k)); }
   float eps = cell * 0.0001;
   while (hn > 0) {
     int k = (int) hp[1];
@@ -289,9 +332,24 @@ void fillPits() {
         int xx = x + dx;
         if (xx < 0 || xx >= sx) continue;
         int m = yy * sx + xx;
-        if (seen[m]) continue;
-        seen[m] = true;
-        if (z[m] < z[k] + eps) z[m] = z[k] + eps;
+        if (from[m] >= 0) continue;
+        from[m] = k;
+        if (z[m] <= z[k]) {
+          // Weg zum Auslauf tiefer legen, bis er von selbst fällt
+          float v = z[m];
+          int c = k;
+          while (!isBase[c] && z[c] >= v) {
+            v -= eps;
+            z[c] = v;
+            c = from[c];
+          }
+          if (isBase[c] && z[m] <= z[c]) {      // tiefer als der Wash: anheben
+            float w = z[c];
+            int steps = 0;
+            for (int q = m; q != c; q = from[q]) steps++;
+            for (int q = m; q != c; q = from[q]) z[q] = max(z[q], w + eps * steps--);
+          }
+        }
         hn = heapPush(hp, hn, heapKey(z[m], m));
       }
     }
@@ -335,7 +393,7 @@ void cropToSheet() {
 
 void finishSim() {
   diffuse(0.12);                     // letzte Rasterstufen glätten
-  fillPits();
+  drainPits();
   route(-1);
   mapsDirty = true;
 }
